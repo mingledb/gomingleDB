@@ -1,22 +1,34 @@
+<div align="center">
+  <h1>gomingleDB</h1>
+</div>
+
+<p align="center">
+  <img src="https://img.shields.io/github/stars/mingledb/gomingledb.svg" alt="Stars Badge"/>
+  <img src="https://img.shields.io/github/forks/mingledb/gomingledb.svg" alt="Forks Badge"/>
+  <img src="https://img.shields.io/github/issues/mingledb/gomingledb.svg" alt="Issues Badge"/>
+  <img src="https://img.shields.io/github/license/mingledb/gomingledb.svg" alt="License Badge"/>
+</p>
+
 # gomingleDB
 
-Go port of [MingleDB](https://github.com/mingledb/mingledb): a lightweight, file-based NoSQL database with BSON serialization, zlib compression, schema validation, and basic authentication.
+Go implementation of MingleDB: a lightweight file-based NoSQL engine with schema validation, query operators, auth helpers, and single-file `.mgdb` persistence.
 
-## Features
+## Overview
 
-| Feature | Description |
-|--------|-------------|
-| **User authentication** | Register, login, logout, session tracking (SHA256 hashing) |
-| **Schema definition** | Required fields, types (`string`, `number`), unique constraints |
-| **Query operators** | `$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`, `$in`, `$nin`, `$regex` |
-| **Compression** | BSON + zlib for compact storage |
-| **Flat file storage** | One `.mgdb` database file containing all collections |
+`gomingleDB` is built for Go apps that need local embedded storage with a simple API and no external service.
 
 ## Installation
 
 ```bash
 go get github.com/mingledb/gomingleDB
 ```
+
+## Features
+
+- User authentication helpers (register/login/logout/session checks)
+- Schema rules (`required`, `type`, `unique`)
+- Query operators (`$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`, `$in`, `$nin`, `$regex`)
+- Single `.mgdb` database file for all collections
 
 ## Usage
 
@@ -65,16 +77,7 @@ func main() {
 }
 ```
 
-## Query operators
-
-| Operator | Description |
-|----------|-------------|
-| `$gt`, `$gte`, `$lt`, `$lte` | Greater/less than (or equal) |
-| `$eq`, `$ne` | Equals / not equals |
-| `$in`, `$nin` | In list / not in list |
-| `$regex` | Regex (use `$options: "i"` for case-insensitive) |
-
-For regex match on a field without operators, pass a `*regexp.Regexp` as the filter value:
+### Regex Filter Example
 
 ```go
 re := regexp.MustCompile("(?i)wayne")
@@ -96,10 +99,6 @@ docs, _ := db.Find("users", map[string]interface{}{"name": re})
 - `FindOne(collection string, filter map[string]interface{}) (map[string]interface{}, error)`
 - `UpdateOne(collection string, query, update map[string]interface{}) (bool, error)`
 - `DeleteOne(collection string, query map[string]interface{}) (bool, error)`
-
-## File format
-
-Data is stored in a single `.mgdb` database file that contains all collections. Internal storage layout details are intentionally abstracted from user-facing docs.
 
 ## Tests
 
