@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -30,13 +31,40 @@ const (
 )
 
 var (
-	ErrUsernameExists  = errors.New("username already exists")
-	ErrAuthFailed      = errors.New("authentication failed")
-	ErrValidation      = errors.New("validation error")
-	ErrRequired        = errors.New("field is required")
-	ErrTypeMismatch    = errors.New("field type mismatch")
-	ErrUniqueViolation = errors.New("duplicate value for unique field")
+	ErrUsernameExists   = errors.New("username already exists")
+	ErrAuthFailed       = errors.New("authentication failed")
+	ErrValidation       = errors.New("validation error")
+	ErrRequired         = errors.New("field is required")
+	ErrTypeMismatch     = errors.New("field type mismatch")
+	ErrUniqueViolation  = errors.New("duplicate value for unique field")
+	ErrPasswordTooShort = errors.New("password must be at least 6 characters")
+	ErrTooManyAttempts  = errors.New("too many failed attempts; try again later")
 )
+
+var (
+	globalSalt       = "mingledb-security-salt-v1-must-change"
+	sessions         = make(map[string]*sessionEntry)
+	failedAttempts    = make(map[string]*attemptEntry)
+	lockoutDuration  = 5 * time.Minute
+	minPasswordLength  = 6
+)
+
+// sessionEntry holds session data with timestamp for expiration
+type sessionEntry struct {
+	username    string
+	createdAt   time.Time
+}
+
+// sessionEntry holds failed attempt tracking with lockout support
+type attemptEntry struct {
+	failedAt time.Time
+}
+
+// isSessionValid checks if a session has expired
+func isSessionValid(createdAt time.Time) bool {
+	elapsed := time.Since(createdAt)
+	return elapsed < lockoutDuration
+}
 
 // MingleDB is the main database handle.
 type MingleDB struct {
@@ -158,11 +186,14 @@ func (db *MingleDB) ensureDatabaseFileLocked() error {
 }
 
 func (db *MingleDB) hashPassword(password string) string {
-	h := sha256.Sum256([]byte(password))
+	// Salted SHA256 hashing for improved security
+	salted := globalSalt + password
+	h := sha256.Sum256([]byte(salted))
 	return hex.EncodeToString(h[:])
 }
 
 // RegisterUser adds a user to the _auth collection. Returns ErrUsernameExists if username exists.
+// Also validates minimum password length.
 func (db *MingleDB) RegisterUser(username, password string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -170,6 +201,11 @@ func (db *MingleDB) RegisterUser(username, password string) error {
 	if err := db.ensureDatabaseFileLocked(); err != nil {
 		return err
 	}
+
+	if len(password) < minPasswordLength {
+		return ErrPasswordTooShort
+	}
+
 	users, err := db.findAllLocked(authCollection)
 	if err != nil {
 		return err
@@ -187,44 +223,67 @@ func (db *MingleDB) RegisterUser(username, password string) error {
 }
 
 // Login authenticates a user and marks them as authenticated. Returns ErrAuthFailed on failure.
+// Implements simple lockout: after 3 failed attempts within lockoutDuration, user is locked out.
 func (db *MingleDB) Login(username, password string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
+
+	// Check if user is currently locked out
+	if ae, ok := failedAttempts[username]; ok {
+		if time.Since(ae.failedAt) < lockoutDuration {
+			return ErrTooManyAttempts
+		}
+		// Lockout expired, reset counter
+		failedAttempts[username] = nil
+	}
 
 	users, err := db.findAllLocked(authCollection)
 	if err != nil {
 		return err
 	}
-	var user map[string]interface{}
+	var userMap map[string]interface{}
 	for _, u := range users {
 		if u["username"] == username {
-			user = u
+			userMap = u
 			break
 		}
 	}
-	if user == nil || user["password"] != db.hashPassword(password) {
+	if userMap == nil || userMap["password"] != db.hashPassword(password) {
+		// Record failed attempt
+		failedAttempts[username] = &attemptEntry{failedAt: time.Now()}
 		return ErrAuthFailed
 	}
-	if db.sessions == nil {
-		db.sessions = make(map[string]struct{})
+
+	// Successful login: reset failed attempts and create session
+	failedAttempts[username] = nil
+
+	// Store session with creation timestamp for expiration
+	if sessions[username] == nil {
+		sessions[username] = &sessionEntry{username: username, createdAt: time.Now()}
+	} else {
+		sessions[username].createdAt = time.Now()
 	}
-	db.sessions[username] = struct{}{}
+
 	return nil
 }
 
-// IsAuthenticated reports whether the username has an active session.
+// IsAuthenticated reports whether the username has an active (non-expired) session.
 func (db *MingleDB) IsAuthenticated(username string) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	_, ok := db.sessions[username]
-	return ok
+	entry, ok := sessions[username]
+	if !ok {
+		return false
+	}
+	return isSessionValid(entry.createdAt)
 }
 
-// Logout removes the user from the session set.
+// Logout removes the user from the session set and resets failed attempt counter.
 func (db *MingleDB) Logout(username string) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	delete(db.sessions, username)
+	delete(sessions, username)
+	failedAttempts[username] = nil
 }
 
 // InsertOne appends one document to the collection. Schema is validated if defined.

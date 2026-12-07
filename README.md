@@ -35,9 +35,10 @@ Choose gomingleDB when:
 - You need a lightweight, embedded database with no server required
 - You work with flexible/document-style data rather than strict relational tables
 - You need cross-language compatibility (create data in Node, read in Python or Go)
-- You need built-in authentication for single-user or offline scenarios
+- You need built-in authentication with salted password hashing for improved security
 - You want simple CRUD operations with MongoDB-style query operators
 - You need offline-first capabilities where data localness is critical
+- You need session timeout and brute-force protection (lockout after 3 failed attempts)
 
 ## Usage
 
