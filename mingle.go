@@ -40,10 +40,11 @@ var (
 
 // MingleDB is the main database handle.
 type MingleDB struct {
-	mu       sync.RWMutex
-	dbPath   string
-	schemas  map[string]SchemaDefinition
-	sessions map[string]struct{} // authenticated usernames
+	mu         sync.RWMutex
+	dbPath     string
+	schemas    map[string]SchemaDefinition
+	sessions   map[string]struct{} // authenticated usernames
+	collection map[string]*sync.Mutex
 }
 
 // SchemaRule defines a single field rule (type, required, unique).
@@ -61,11 +62,14 @@ type SchemaDefinition map[string]SchemaRule
 func New(dbPath string) *MingleDB {
 	resolved := resolveDBPath(dbPath)
 	_ = os.MkdirAll(filepath.Dir(resolved), 0755)
-	return &MingleDB{
+	m := &MingleDB{
 		dbPath:   resolved,
 		schemas:  make(map[string]SchemaDefinition),
 		sessions: make(map[string]struct{}),
+		collection: make(map[string]*sync.Mutex),
 	}
+	m.collection["_auth"] = &sync.Mutex{}
+	return m
 }
 
 func resolveDBPath(dbPath string) string {
@@ -133,6 +137,14 @@ func (db *MingleDB) GetSchema(collection string) (SchemaDefinition, bool) {
 	defer db.mu.RUnlock()
 	s, ok := db.schemas[collection]
 	return s, ok
+}
+
+func (db *MingleDB) collectionMutex(collection string) *sync.Mutex {
+	if _, ok := db.collection[collection]; !ok {
+		m := &sync.Mutex{}
+		db.collection[collection] = m
+	}
+	return db.collection[collection]
 }
 
 func (db *MingleDB) ensureDatabaseFileLocked() error {
@@ -312,6 +324,11 @@ func (db *MingleDB) DeleteOne(collection string, query map[string]interface{}) (
 }
 
 func (db *MingleDB) validateSchemaLocked(collection string, doc map[string]interface{}) error {
+	// Acquire collection-level lock for schema validation to allow concurrent
+	// operations on different collections
+	db.collectionMutex(collection).Lock()
+	defer db.collectionMutex(collection).Unlock()
+
 	schema, ok := db.schemas[collection]
 	if !ok {
 		return nil
